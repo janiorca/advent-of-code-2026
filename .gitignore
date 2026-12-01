@@ -1,0 +1,8 @@
+.idea/
+*.o
+
+# built binaries (dayNN)
+day??
+
+# personal puzzle inputs (AoC asks not to publish them); samples are kept
+inputs/day??.txt
