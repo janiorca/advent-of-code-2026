@@ -2,9 +2,10 @@
 #         make run D=01      build, then run on inputs/day01_sample.txt
 #         make debug D=01    build, then open in gdb with the input as argument
 AFLAGS := -f elf64 -g -F dwarf
-D ?= 01
+D ?= 02
+DAYS := $(basename $(wildcard day??.asm))
 
-all: day$(D)
+all: $(DAYS)
 
 %: %.asm
 	nasm $(AFLAGS) $< -o $@.o
