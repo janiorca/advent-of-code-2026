@@ -1,0 +1,91 @@
+; Day 3 ported to rasm: count squares whose four corners are all '#'.
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+
+section .rodata
+mode:   db "r", 0
+fmt:    db "%ld", 10, 0
+
+section .bss
+in_map:     resb 65536
+
+section .text
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var fp: ptr, dest: ptr, size, got
+    var map: ptr, y1, x1, y2, x2, sq, idx, corners, c, found
+    call fopen([argv+8], mode) -> fp
+    xor  size, size
+    lea  dest, [in_map]
+.next_line:
+    call fgets(dest, 256, fp) -> got
+    test got, got
+    jz   .lines_read
+    test size, size         ; first line: work out the edge length
+    jnz  .size_known
+.find_length:
+    inc  size
+    cmp  byte [dest + size], 10
+    jne  .find_length
+.size_known:
+    add  dest, size
+    jmp  .next_line
+.lines_read:
+    call fclose(fp)
+
+    lea  map, [in_map]
+    xor  found, found
+    xor  y1, y1
+.loop_y:
+    xor  x1, x1
+.loop_x:
+    mov  sq, 1
+.loop_squares:
+    mov  y2, y1             ; bottom right corner
+    add  y2, sq
+    mov  x2, x1
+    add  x2, sq
+    cmp  y2, size
+    jge  .squares_done
+    cmp  x2, size
+    jge  .squares_done
+
+    mov  idx, y1            ; top row
+    imul idx, size
+    add  idx, x1
+    movzx corners.d, byte [map + idx]
+    sub  idx, x1
+    add  idx, x2
+    movzx c.d, byte [map + idx]
+    add  corners, c
+
+    mov  idx, y2            ; bottom row
+    imul idx, size
+    add  idx, x1
+    movzx c.d, byte [map + idx]
+    add  corners, c
+    sub  idx, x1
+    add  idx, x2
+    movzx c.d, byte [map + idx]
+    add  corners, c
+
+    cmp  corners, 4*'#'     ; all four corners set?
+    jne  .not_square
+    inc  found
+.not_square:
+    inc  sq
+    jmp  .loop_squares
+.squares_done:
+    inc  x1
+    cmp  x1, size
+    jne  .loop_x
+    inc  y1
+    cmp  y1, size
+    jne  .loop_y
+
+    call printf(fmt, found)
+    return 0
+endproc

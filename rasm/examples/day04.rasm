@@ -1,0 +1,117 @@
+; Day 4 ported to rasm: shortest repeating command sequence covering each line.
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+
+LINE_LEN  equ 16
+MAX_LINES equ 5000
+
+section .rodata
+mode:   db "r", 0
+fmt:    db "%ld", 10, 0
+
+section .bss
+lines:         resb MAX_LINES*LINE_LEN
+trimmed_lines: resb MAX_LINES*LINE_LEN
+sequence:      resq 256
+
+section .text
+
+; Copy src to dst (len bytes), dropping NULs and line feeds; NUL-terminate dst.
+proc trim(src: ptr, dst: ptr, len)
+    var i, o, c: u8
+    xor  i, i
+    xor  o, o
+.loop:
+    mov  c, [src + i]
+    test c, c
+    jz   .skip
+    cmp  c, 10
+    je   .skip
+    mov  [dst + o], c
+    inc  o
+.skip:
+    inc  i
+    cmp  i, len
+    jne  .loop
+    mov  byte [dst + o], 0
+endproc
+
+; Length of the shortest repeating sequence that matches line ('?' matches anything).
+proc solve_line(line: ptr) -> i64
+    var seq_len, pos, lpos, seq: ptr, want: u8, have: u8
+    xor  seq_len, seq_len
+    cmp  byte [line], 0
+    je   .done                  ; empty line -> 0
+    xor  pos, pos
+    mov  seq_len, 1
+.restart:
+    lea  rdi, [sequence]        ; fill the candidate sequence with '?'
+    mov  al, '?'
+    mov  rcx, seq_len
+    rep  stosb
+    lea  seq, [sequence]
+    xor  lpos, lpos
+.match:
+    mov  want, [line + lpos]
+    cmp  want, '?'              ; line has '?': matches anything
+    je   .matched
+    mov  have, [seq + pos]
+    cmp  want, have
+    je   .matched
+    cmp  have, '?'              ; sequence still open here: restrict it
+    je   .restrict
+    inc  seq_len                ; mismatch: try a longer sequence
+    xor  pos, pos
+    jmp  .restart
+.restrict:
+    mov  [seq + pos], want
+.matched:
+    inc  pos
+    cmp  pos, seq_len
+    jl   .in_sequence
+    xor  pos, pos               ; wrap around the sequence
+.in_sequence:
+    inc  lpos
+    cmp  byte [line + lpos], 10
+    je   .done
+    cmp  byte [line + lpos], 0
+    je   .done
+    jmp  .match
+.done:
+    return seq_len
+endproc
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var fp: ptr, dest: ptr, got, total, line: ptr, n
+    call fopen([argv+8], mode) -> fp
+    lea  dest, [lines]
+.next:
+    call fgets(dest, LINE_LEN, fp) -> got
+    test got, got
+    jz   .lines_read
+    add  dest, LINE_LEN
+    jmp  .next
+.lines_read:
+    call fclose(fp)
+
+    xor  total, total           ; part 1: sum over all lines
+    lea  line, [lines]
+.line_loop:
+    call solve_line(line) -> n
+    add  total, n
+    test n, n
+    jz   .part1_done
+    add  line, LINE_LEN
+    jmp  .line_loop
+.part1_done:
+    call printf(fmt, total)
+
+    ; part 2: all lines joined into one
+    call trim(lines, trimmed_lines, MAX_LINES*LINE_LEN)
+    call solve_line(trimmed_lines) -> n
+    call printf(fmt, n)
+    return 0
+endproc

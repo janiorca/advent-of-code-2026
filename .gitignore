@@ -4,5 +4,11 @@
 # built binaries (dayNN)
 day??
 
+# rasm: generated NASM and build outputs
+*.gen.asm
+rasm/build/
+__pycache__/
+.pytest_cache/
+
 # personal puzzle inputs (AoC asks not to publish them); samples are kept
 inputs/day??.txt

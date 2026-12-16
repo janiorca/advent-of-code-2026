@@ -1,0 +1,141 @@
+; Day 1 ported to rasm: count how often each number appears, then multiply the
+; three most frequent and the three least frequent numbers.
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C strtol(ptr, ptr, i32) -> i64
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+
+section .rodata
+mode:   db "r", 0
+fmt:    db "%ld", 10, 0
+
+section .bss
+in_line:    resb 256        ; receives each line from fgets
+instances:  resq 1024       ; how often each number was seen
+highest:    resq 1
+
+section .text
+
+; Product of the three numbers seen most often.
+proc top_three() -> i64
+    var c1, c2, c3          ; the three highest counts...
+    var v1, v2, v3          ; ...and the numbers they belong to
+    var i, cnt, base
+    xor  c1, c1
+    xor  c2, c2
+    xor  c3, c3
+    xor  v1, v1
+    xor  v2, v2
+    xor  v3, v3
+    mov  i, [highest]
+    inc  i
+    lea  base, [instances]
+.max_tracker:
+    dec  i
+    mov  cnt, [base + i*8]
+.first:
+    cmp  cnt, c1
+    jl   .second
+    mov  c3, c2
+    mov  c2, c1
+    mov  c1, cnt
+    mov  v3, v2
+    mov  v2, v1
+    mov  v1, i
+    jmp  .tracker_loop
+.second:
+    cmp  cnt, c2
+    jl   .third
+    mov  c3, c2
+    mov  c2, cnt
+    mov  v3, v2
+    mov  v2, i
+    jmp  .tracker_loop
+.third:
+    cmp  cnt, c3
+    jl   .tracker_loop
+    mov  c3, cnt
+    mov  v3, i
+.tracker_loop:
+    test i, i               ; any numbers left?
+    jnz  .max_tracker
+    imul v1, v2
+    imul v1, v3
+    return v1
+endproc
+
+; Product of the three numbers seen least often (but at least once).
+proc bottom_three() -> i64
+    var c1, c2, c3, v1, v2, v3, i, cnt, base
+    mov  i, [highest]
+    mov  c1, i
+    mov  c2, i
+    mov  c3, i
+    xor  v1, v1
+    xor  v2, v2
+    xor  v3, v3
+    inc  i
+    lea  base, [instances]
+.max_tracker:
+    dec  i
+    mov  cnt, [base + i*8]
+    test cnt, cnt           ; skip numbers that never appeared
+    jz   .tracker_loop
+.first:
+    cmp  cnt, c1
+    jg   .second
+    mov  c3, c2
+    mov  c2, c1
+    mov  c1, cnt
+    mov  v3, v2
+    mov  v2, v1
+    mov  v1, i
+    jmp  .tracker_loop
+.second:
+    cmp  cnt, c2
+    jg   .third
+    mov  c3, c2
+    mov  c2, cnt
+    mov  v3, v2
+    mov  v2, i
+    jmp  .tracker_loop
+.third:
+    cmp  cnt, c3
+    jg   .tracker_loop
+    mov  c3, cnt
+    mov  v3, i
+.tracker_loop:
+    test i, i
+    jnz  .max_tracker
+    imul v1, v2
+    imul v1, v3
+    return v1
+endproc
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var fp: ptr, n, max, base
+    call fopen([argv+8], mode) -> fp
+    xor  max, max
+.next:
+    call fgets(in_line, 256, fp) -> n
+    test n, n               ; NULL => all lines read
+    jz   .lines_read
+    call strtol(in_line, 0, 10) -> n
+    cmp  n, max             ; track the highest number seen
+    cmovg max, n
+    lea  base, [instances]
+    inc  qword [base + n*8]
+    jmp  .next
+.lines_read:
+    call fclose(fp)
+    mov  [highest], max
+    call top_three() -> n
+    call printf(fmt, n)
+    call bottom_three() -> n
+    call printf(fmt, n)
+    return 0
+endproc
+
+section .note.GNU-stack noalloc noexec nowrite progbits

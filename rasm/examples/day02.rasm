@@ -1,0 +1,102 @@
+; Day 2 ported to rasm: a robot moving around a colour wheel.
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+
+section .rodata
+mode:         db "r", 0
+fmt:          db "%ld", 10, 0
+search_space: db "roygbvroygbv"
+optimal_path: db "rvbgyo", 0
+
+section .bss
+in_line:    resb 1024
+counts:     resq 6          ; counts in search space order roygbv
+
+section .text
+
+; Index of colour c in the search space.
+proc get_index(c: u8) -> i64
+    var p: ptr, i
+    lea  p, [search_space]
+    xor  i, i
+.find:
+    cmp  c, [p + i]
+    je   .found
+    inc  i
+    jmp  .find
+.found:
+    return i
+endproc
+
+; Number of steps from colour cur to colour nxt.
+proc distance_to_next(cur: u8, nxt: u8) -> i64
+    var p: ptr, d
+    lea  p, [search_space]
+.find_start:
+    cmp  cur, [p]
+    je   .found
+    inc  p
+    jmp  .find_start
+.found:
+    xor  d, d
+.step:
+    inc  d
+    cmp  nxt, [p + d]
+    jne  .step
+    return d
+endproc
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var fp: ptr, pos: ptr, total, counts_p: ptr, cur: u8, nxt: u8, dist, idx, cnt
+    call fopen([argv+8], mode) -> fp
+    call fgets(in_line, 1024, fp)
+    call fclose(fp)
+
+    ; part 1: walk the instructions, counting each destination for part 2
+    lea  pos, [in_line]
+    xor  total, total
+    lea  counts_p, [counts]
+    mov  cur, 'r'
+.advance:
+    mov  nxt, [pos]
+    test nxt, nxt
+    jz   .done
+    call distance_to_next(cur, nxt) -> dist
+    add  total, dist
+    call get_index(nxt) -> idx
+    inc  qword [counts_p + idx*8]
+    mov  cur, nxt
+    inc  pos
+    jmp  .advance
+.done:
+    call printf(fmt, total)
+
+    ; part 2: follow the optimal path r -> v -> b -> g -> y -> o, skipping
+    ; missing waypoints; repeats of a waypoint cost a full lap (6) each
+    xor  total, total
+    lea  pos, [optimal_path]
+    mov  cur, 'r'
+.path:
+    mov  nxt, [pos]
+    test nxt, nxt
+    jz   .path_done
+    call get_index(nxt) -> idx
+    mov  cnt, [counts_p + idx*8]
+    test cnt, cnt
+    jz   .skip
+    dec  cnt
+    imul cnt, 6
+    add  total, cnt
+    call distance_to_next(cur, nxt) -> dist
+    add  total, dist
+    mov  cur, nxt
+.skip:
+    inc  pos
+    jmp  .path
+.path_done:
+    call printf(fmt, total)
+    return 0
+endproc

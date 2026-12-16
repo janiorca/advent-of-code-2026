@@ -1,14 +1,16 @@
-# regal: a register-allocating NASM front end
+# rasm: a register-allocating NASM front end
 
-**Status:** draft spec, v0.1
-**Working name:** `regal` (REGister ALlocating assembler). Rename freely.
-**Source extension:** `.rasm`. **Output:** plain NASM `.asm`.
+**Status:** v1 implemented (milestones M0–M4, §12). This document describes the
+language and the design; where the implementation made a choice the draft left
+open, the text says what was built.
+**Name:** `rasm`. **Source extension:** `.rasm`. **Output:** plain NASM `.asm`.
+**Code:** `rasm/` in this repository (see `rasm/README.md` for usage).
 
 ---
 
 ## 1. Summary
 
-`regal` is a thin layer on top of NASM. You still write x86-64 instructions,
+`rasm` is a thin layer on top of NASM. You still write x86-64 instructions,
 one per line, in NASM syntax. The tool takes over three jobs that are
 mechanical, easy to get wrong and tedious to keep in sync by hand:
 
@@ -21,7 +23,7 @@ mechanical, easy to get wrong and tedious to keep in sync by hand:
    (`var fp, max, n`) and use them as instruction operands. The tool assigns
    them to physical registers using liveness analysis.
 
-Anything `regal` doesn't recognise passes through unchanged, so raw NASM is
+Anything `rasm` doesn't recognise passes through unchanged, so raw NASM is
 always available as an escape hatch. The output is readable NASM that a person
 could have written, and you assemble, link and debug it with the existing
 `nasm`/`gcc`/`gdb` toolchain.
@@ -53,7 +55,7 @@ function can do it exactly.
 - **NASM superset.** A valid `.asm` file is a valid `.rasm` file and passes through unchanged.
 - **Predictable output.** Output is deterministic: the same input always gives byte-identical output, so diffs stay stable. Every generated line can be traced to a source line.
 - **Debuggable.** `gdb`/CLion step through the `.rasm` source, not the generated file, via NASM `%line` directives. Every proc gets a header comment showing where each variable lives.
-- **Fails loudly.** If allocation is impossible or a construct is ambiguous, `regal` stops with an error that names the line and the live variables. It never silently produces wrong code.
+- **Fails loudly.** If allocation is impossible or a construct is ambiguous, `rasm` stops with an error that names the line and the live variables. It never silently produces wrong code.
 - **Small.** About 2–3k lines in one tool, with no dependencies beyond the language's standard library.
 
 ### Non-goals (v1)
@@ -78,7 +80,7 @@ function can do it exactly.
 
 ### 5.1 Pass-through
 
-Each line is classified as either a **regal directive** (`extern C`, `proc`,
+Each line is classified as either a **rasm directive** (`extern C`, `proc`,
 `endproc`, `var`, `stack`, `return`, or `call` with a parenthesised argument
 list) or **plain NASM**. Plain NASM outside a proc is copied verbatim, comments
 included. Plain NASM inside a proc is copied with variable names replaced by
@@ -154,7 +156,7 @@ endproc
 
 ```nasm
     var fp: ptr, n, max          ; type defaults to i64
-    var ch: u8
+    var c: u8
     var count @ rcx              ; pinned (rare; e.g. for rep stosb, shl x, cl)
 ```
 
@@ -163,8 +165,11 @@ endproc
   not matter. Its **live range** comes from liveness analysis, so
   declaring many short-lived variables costs nothing: only variables that are
   live at the same time need different registers.
-- A variable's type sets its **default width**. `ch: u8` allocated to `rbx`
-  appears as `bl` wherever `ch` is used.
+- A variable's type sets its **default width**. `c: u8` allocated to `rbx`
+  appears as `bl` wherever `c` is used.
+- Variable names must not be register names (`ch`, `al`, …) or NASM operand
+  keywords (`byte`, `rel`, …), and must not shadow a module-level label,
+  constant, extern or proc.
 - **Views** select another width explicitly: `x.b`, `x.w`, `x.d`, `x.q`. For
   example `movzx x.d, byte [p]` or `mov n.d, 256`. Declaring a label called
   `x.b` in a proc that has a variable `x` is an error.
@@ -335,7 +340,7 @@ alignment, at offsets `[rsp+k]`. When `F = 0`, `sub`/`add` are omitted.
 
 #### 6.3.3 Single epilogue
 Every `return` (and `ret`, and falling into `endproc`) jumps to
-`.regal_exit`, which runs `add rsp, F`, then the pops in reverse order, then
+`.rasm_exit`, which runs `add rsp, F`, then the pops in reverse order, then
 `ret`. Two small simplifications:
 - If the epilogue is empty (no saves, `F = 0`), each `return` becomes `ret`
   inline and no exit label is emitted.
@@ -419,7 +424,10 @@ algorithm is enough:
    source order of declaration.
 2. For each variable, choose the first register that does not conflict, in
    this order:
-   1. a satisfied hint (the one with the most weight),
+   1. a satisfied hint (the one with the most weight). Registers that
+      still-uncoloured neighbours are hinted towards count against a
+      candidate, so a returned variable is not pushed out of `rax` by an
+      unrelated one coloured earlier,
    2. for variables **not** live across a call: caller-saved
       `rax rcx rdx rsi rdi r8 r9 r10 r11` (they cost no push/pop),
    3. callee-saved `rbx r12 r13 r14 r15 rbp` (the first use of each costs one push/pop pair).
@@ -435,9 +443,11 @@ When there is no register for a variable, it is an error. The message shows
 the line where pressure peaks and the variables live there:
 
 ```
-day05.rasm:42: error: proc 'scan' needs 15 registers at this point (14 available)
-  live: base, i, j, w, h, acc, best, ... (7 live across calls; 6 callee-saved available)
-  hint: shorten a live range, move a value to a 'stack' local, or reduce reserved registers (rcx is reserved by 'rep stosb' on line 30)
+day05.rasm:42: error: proc 'scan' runs out of registers for 'best' (14 allocatable)
+  live: base, i, j, w, h, acc, best, ...
+  7 of them live across calls (base, i, ...); 6 callee-saved registers available
+  reserved by explicit register use: rcx (line 30), rdi (line 30)
+  hint: shorten a live range, keep a value in a 'stack' local, or avoid naming registers directly in this proc
 ```
 
 Spilling comes in M5.
@@ -447,14 +457,17 @@ Spilling comes in M5.
 - **Proc header comment**, so the output can be read at a glance and stepped
   through in gdb:
   ```
-  ; regal: main | argv=rsi fp=rbx max=r12 n=rax base=rcx | saves rbx r12 | frame 8
+  ; rasm: main | argv=rsi fp=rbx max=r12 n=rax base=rcx | saves rbx r12 | frame 8
   ```
 - **`%line` directives** map output lines back to `.rasm` source lines so that
-  the DWARF line table points at the `.rasm` file. Each source line is preceded
-  by `%line N+0 file.rasm`, so every instruction a `call(...)` expands into maps
-  to the same source line. Pass-through regions use `+1` runs. `--no-line`
-  turns this off, for reading the output directly. *(Check in M0 that
-  NASM `-F dwarf` + gdb/CLion honour this as expected.)*
+  the DWARF line table points at the `.rasm` file. Every instruction a
+  `call(...)` expands into maps to the same source line (increment 0), and
+  pass-through regions use runs with increment 1. A directive is only emitted
+  where the mapping changes. `--no-line` turns this off, for reading the
+  output directly. *Verified with NASM 2.16 and gdb: breakpoints, stepping
+  and backtraces show `.rasm` lines.* Note NASM's semantics: after
+  `%line N+M file` the next line is numbered `N+M`, so rasm writes
+  `%line (L-M)+M` to give the next line the number `L`.
 - `--annotate` adds the original source line as a comment after each
   generated line.
 - The `.note.GNU-stack` section is emitted if the source doesn't already have it.
@@ -519,56 +532,60 @@ Allocation:
 - `argv` has an `rsi` hint and dies at the first call, so it stays in `rsi`.
 - `argc` is never live and gets no register.
 
-Generated output (`--no-line`):
+Generated output (`--no-line`), exactly as `rasm build` produces it:
 
 ```nasm
 global main
-main:   ; regal: main | argv=rsi fp=rbx max=r12 n=rax base=rcx | saves rbx r12 | frame 8
+main:    ; rasm: main | argv=rsi fp=rbx n=rax max=r12 base=rcx | saves rbx r12 | frame 8
     push rbx
     push r12
-    sub  rsp, 8                 ; 8 + 16 + 8 = 32 ≡ 0 (mod 16)
-    mov  rdi, [rsi+8]           ; parallel move: read rsi before overwriting it
-    lea  rsi, [mode]
+    sub rsp, 8
+    mov rdi, [rsi+8]
+    lea rsi, [mode]
     call fopen wrt ..plt
-    mov  rbx, rax
+    mov rbx, rax
     xor  r12, r12
 .next:
-    lea  rdi, [in_line]
-    mov  esi, 256
-    mov  rdx, rbx
+    mov rdx, rbx
+    lea rdi, [in_line]
+    mov esi, 256
     call fgets wrt ..plt
-    test rax, rax
+    test rax, rax               ; NULL => all lines read
     jz   .lines_read
-    lea  rdi, [in_line]
-    xor  esi, esi
-    mov  edx, 10
+    lea rdi, [in_line]
+    xor esi, esi
+    mov edx, 10
     call strtol wrt ..plt
-    cmp  rax, r12
+    cmp  rax, r12             ; track the highest number seen
     cmovg r12, rax
     lea  rcx, [instances]
     inc  qword [rcx + rax*8]
     jmp  .next
 .lines_read:
-    mov  rdi, rbx
+    mov rdi, rbx
     call fclose wrt ..plt
     mov  [highest], r12
     call top_three
-    lea  rdi, [fmt]
-    mov  rsi, rax
-    xor  eax, eax               ; varargs: set after rax has been read
+    mov rsi, rax
+    lea rdi, [fmt]
+    xor eax, eax
     call printf wrt ..plt
     call bottom_three
-    lea  rdi, [fmt]
-    mov  rsi, rax
-    xor  eax, eax
+    mov rsi, rax
+    lea rdi, [fmt]
+    xor eax, eax
     call printf wrt ..plt
-    xor  eax, eax               ; return 0
-.regal_exit:
-    add  rsp, 8
-    pop  r12
-    pop  rbx
+    xor eax, eax
+    add rsp, 8
+    pop r12
+    pop rbx
     ret
 ```
+
+Notes: the varargs `xor eax, eax` comes after `mov rsi, rax`, because the
+result in `rax` is still a pending source; the final `return 0` falls straight
+into the epilogue, so no `.rasm_exit` label is needed. Alignment: 8 (return
+address) + 16 (two pushes) + 8 = 32.
 
 This is essentially the hand-written `main`, minus three unnecessary
 push/pop pairs, and the alignment is computed rather than commented.
@@ -595,7 +612,7 @@ endproc
 ```
 
 ```nasm
-distance_to_next:   ; regal: distance_to_next | cur=dil nxt=sil p=rcx d=rax | saves - | frame 0
+distance_to_next:   ; rasm: distance_to_next | cur=dil nxt=sil p=rcx d=rax | saves - | frame 0
     lea  rcx, [search_space]
 .find_start:
     cmp  dil, [rcx]
@@ -623,9 +640,9 @@ gone. The epilogue is empty, so `return` becomes an inline `ret`.
 ```
 The arguments need `rdi ← rsi` and `rsi ← rdi`, which is a cycle:
 ```nasm
-    xchg rdi, rsi
-    mov  edx, 16
-    call memcmp_like
+    mov  edx, 16          ; independent moves first
+    xchg rdi, rsi         ; then the cycle is broken with xchg
+    call memcmp_like wrt ..plt
 ```
 
 ---
@@ -649,15 +666,21 @@ The arguments need `rdi ← rsi` and `rsi ← rdi`, which is a cycle:
 
 ### 8.1 Lint mode for plain `.asm`
 
-`regal lint file.asm` runs the analysis passes on raw NASM without rewriting
-it. Each global label up to the next global label counts as a function. It
-reports:
-- callee-saved registers written but not saved (would flag `day02`'s
-  `get_index`/`distance_to_next` → `rbx`, and `day01`'s `top_three` → r12/r13/r15),
-- misaligned stacks at calls (by counting push/pop/sub/add),
+`rasm lint file.asm` runs the analysis passes on raw NASM without rewriting
+it. In a `.text` section, each non-local label up to the next one counts as a
+function. Calls between functions in the same file use the callee's actual
+clobber set (registers it writes minus registers it pushes, to a fixpoint), so
+private conventions such as day04's `r9` argument to `solve_line` are not
+reported. It reports:
+- callee-saved registers written but not saved (on this repo it flags exactly
+  `day02`'s `get_index`/`distance_to_next` → `rbx` and `day01`'s
+  `top_three`/`bottom_three` → r12/r13/r15, and nothing in day03/day04),
+- misaligned stacks at calls (by counting push/pop/sub/add), for calls to
+  externs and to local functions that themselves call out,
 - caller-saved registers read after a call,
-- libc calls missing `wrt ..plt` in PIE mode, and missing `xor eax, eax` before
-  calls to known varargs functions.
+- libc calls missing `wrt ..plt` in PIE mode, and `al` not set before calls to
+  varargs functions (declared with `...` or well-known libc ones),
+- memory operands that combine a label with a register (not PIE-safe).
 
 Lint mode comes almost for free once the CFG, liveness and instruction-table
 code exists, and it is useful right away on the existing files.
@@ -698,27 +721,29 @@ code exists, and it is useful right away on the existing files.
             .asm  ──► nasm ──► gcc ──► gdb (source = .rasm)
 ```
 
-Suggested module layout:
+Module layout (as built):
 
 ```
-tools/regal/
-  regal/
-    parse.py        # line lexer + operand parser (incl. effective addresses)
-    isa.py          # instruction table (data) + width/view helpers
-    abi.py          # SysV model: arg regs, saved sets, alignment rules
-    module.py       # signatures, symbol tables
-    proc.py         # proc IR builder
-    cfg.py          # basic blocks, liveness
-    alloc.py        # interference graph, hints, colouring
-    lower.py        # parallel moves, call/return lowering, frame layout
-    emit.py         # output, %line, annotations
-    lint.py         # raw-asm lint mode
-    diag.py         # diagnostics with file:line, colour
+rasm/
+  rasm.py           # entry point: python3 rasm/rasm.py build|explain|lint
+  rasmc/
+    lexer.py        # line lexer, operand splitting, tokenizer, integer literals
+    regs.py         # register names, views, ABI register classes
+    abi.py          # value types
+    isa.py          # instruction table (data): operand roles, implicit registers
+    front.py        # module parsing: extern C, proc, var, stack; symbol tables
+    analysis.py     # operand classification and per-instruction effects
+    compile.py      # per proc: IR, CFG, liveness, interference, colouring,
+                    #   validation, frame layout, call/return lowering, emission
+    pmove.py        # parallel move resolution (xchg / scratch for cycles)
+    emit.py         # whole-module output, %line rendering, explain
+    lint.py         # ABI checks on plain NASM and on proc bodies
+    diag.py         # diagnostics
     cli.py
-  tests/
-    golden/         # *.rasm → *.expected.asm
-    run/            # *.rasm + input + expected stdout
-    test_*.py
+  examples/         # days 01-04 ported to .rasm
+  tests/            # pytest: pmove, diagnostics/golden, features, examples, lint, fuzz
+    harness/        # canary shim (asm) and C driver for the fuzz tests
+  Makefile
   SPEC.md
 ```
 
@@ -728,83 +753,90 @@ makefile, and running it on a whole Advent of Code day takes milliseconds.
 Rust is the alternative if you want the tool itself to be a learning project
 (a single static binary and nicer enums for the IR), at roughly twice the code.
 
-Rough size, in Python: parser ~350 lines, ISA table ~300, CFG/liveness
-~250, allocator ~400, lowering/frame ~350, emitter ~150, lint ~200,
-diagnostics/CLI ~200. Total about 2.2k lines plus tests.
+Actual size: about 2.6k lines of Python for the tool and 1k for the tests.
 
 ---
 
 ## 10. CLI and build integration
 
 ```
-regal build day05.rasm -o day05.gen.asm   [--no-line] [--annotate] [--no-pie]
-regal explain day05.rasm                  # per-proc table: var → reg, live ranges, saves, frame
-regal lint day01.asm                      # analyse raw NASM (§8.1)
+python3 rasm/rasm.py build day05.rasm -o day05.gen.asm  [--no-line] [--annotate] [--no-pie] [-W]
+python3 rasm/rasm.py explain day05.rasm                 # per proc: var -> register, saves, frame
+python3 rasm/rasm.py lint day01.asm [more.asm ...]      # analyse plain NASM (§8.1)
 ```
 
-Makefile sketch: hand-written `dayNN.asm` keeps working, and `dayNN.rasm` is
-generated to `dayNN.gen.asm` (gitignored):
+The repository makefile builds `dayNN.rasm` through a generated, gitignored
+`dayNN.gen.asm`; hand-written `dayNN.asm` files build exactly as before:
 
 ```make
-REGAL := python3 tools/regal/regal.py
-DAYS  := $(sort $(basename $(wildcard day??.asm day??.rasm)))
+RASM := python3 rasm/rasm.py
+DAYS := $(sort $(basename $(wildcard day??.asm day??.rasm)))
 
 %.gen.asm: %.rasm
-	$(REGAL) build $< -o $@
+	$(RASM) build $< -o $@
 
 %: %.gen.asm
 	nasm $(AFLAGS) $< -o $@.o
 	gcc -g $@.o -o $@
-
-lint:
-	@for f in day??.asm; do $(REGAL) lint $$f; done
 ```
+
+`rasm/Makefile` builds the ported examples (`make`, `make run D=01`) and runs
+the tests (`make test`, `make fuzz N=2000`, `make lint`).
 
 ---
 
 ## 11. Testing
 
-1. **Round-trip:** every existing `dayNN.asm` passed through `regal build`
-   must assemble to an identical `.o` (`.text`/`.data` compared, debug info
-   ignored). This proves pass-through is lossless.
-2. **Golden tests:** `*.rasm` → expected `*.asm`, checked exactly. This works
-   because output is deterministic.
-3. **Execution tests:** port days 01–04 to `.rasm`. Assemble, link and run
-   them on `inputs/dayNN_sample.txt` and compare stdout with the hand-written
-   binaries. The current solutions serve as the reference.
-4. **Allocation checker:** a checker separate from the allocator re-runs
-   liveness on the *output* and verifies:
-   - no two simultaneously live variables share a register,
-   - no variable in a caller-saved register is live across a call,
-   - every callee-saved register written is saved and restored.
+What was built (`rasm/tests`, run with `make test`):
 
-   Run it on every test and in `--self-check` mode.
-5. **Fuzzing:** generate random procs (straight-line code, branches and loops
-   with random variable use and calls to a stub) and run them through
-   the checker. Optionally execute them against an interpreter of the
-   pre-allocation IR.
-6. **ABI harness:** a small C program calls each exported proc through
-   an asm shim. The shim fills the callee-saved registers with canaries before
-   the call and checks them, and checks `rsp` alignment, after the call.
-   Catches prologue/epilogue bugs at run time.
-7. **Parallel-move unit tests:** test every permutation of up to 6 registers,
-   plus mixtures of memory and immediates, and check the results by simulation.
+1. **Pass-through:** a plain NASM file comes out byte-identical.
+2. **Golden tests:** exact output for the spec examples (§7.2, §7.3) and the
+   §7.1 allocation. This works because output is deterministic.
+3. **Execution tests:** days 01–04 ported to `.rasm` are assembled, linked and
+   run on `inputs/dayNN_sample.txt`; the output must equal the known answers and
+   the hand-written binaries (when built).
+4. **Allocation validator:** after colouring, every proc is re-checked against
+   its live sets (no two simultaneously live variables share a register, no
+   variable sits in a register a call clobbers while it is live across that
+   call, no variable in a reserved register). It runs on every compile and
+   raises an internal error on failure.
+5. **Lint on the output:** the generated code for every example and every
+   fuzz program must pass `rasm lint`, an independent check of saves, stack
+   alignment and reads of clobbered registers.
+6. **Fuzzing:** random procs (arithmetic, 32-bit views, forward branches,
+   counted loops, a stack buffer, calls to a C function and to a local proc
+   with either save policy) are compiled and executed, and the result is
+   compared with a Python interpreter of the source. 3,000 programs ran clean;
+   about a quarter stop with the v1 "out of registers" error, as expected
+   without spilling.
+7. **ABI harness:** the fuzz programs are called through an asm shim that puts
+   canaries in every callee-saved register and checks them, and `rsp`, after
+   the call; the C callee aborts if the stack is misaligned at a call.
+   Deliberately broken builds (a dropped save, ignored call clobbers) are
+   caught by these checks.
+8. **Parallel-move unit tests:** all permutations of the six argument
+   registers and 3,000 random mixes of register, memory, address and
+   immediate sources, checked by simulation.
+9. **Feature tests:** result and argument widening, `preserves all`, pinned
+   parameters, stack locals and call padding, raw `call f(...)` outside procs,
+   early returns, `noreturn`, and every error message.
 
 ---
 
 ## 12. Milestones
 
-| # | Milestone | Deliverable | Done when |
-|---|---|---|---|
-| M0 | Parser + pass-through | `regal build` copies `.asm` unchanged; `%line` emission | round-trip test passes on days 01–04; gdb shows `.rasm` lines |
-| M1 | C calls | `extern C` signatures; `call f(args) -> dst` with physical registers, immediates, labels and memory operands; parallel moves; varargs; plt | days 01–04 rewritten to use `call f(...)` produce identical output |
-| M2 | Procs with physical registers | `proc/endproc`, `return`, save-set calculation, frame layout, alignment, single epilogue, push-depth tracking, `preserves all` | ABI harness passes; day04's `solve_line` ported with no hand-written push/pop |
-| M3 | Variables + allocation | `var`, views, types, liveness, interference, hints, colouring, header comments, `explain` | days 01–04 fully ported to variables; allocation checker is clean; outputs match |
-| M4 | Diagnostics + lint + stack locals | all of §8, `regal lint`, `stack` | lint reports the known issues in day01/day02; fuzz testing runs clean |
-| M5 | Stretch | spilling, >6 args, interprocedural clobber sets, finer register reservation | see §13 |
+| # | Milestone | Deliverable | Done when | Status |
+|---|---|---|---|---|
+| M0 | Parser + pass-through | `rasm build` copies `.asm` unchanged; `%line` emission | round-trip test passes on days 01–04; gdb shows `.rasm` lines | done |
+| M1 | C calls | `extern C` signatures; `call f(args) -> dst` with physical registers, immediates, labels and memory operands; parallel moves; varargs; plt | days 01–04 rewritten to use `call f(...)` produce identical output | done |
+| M2 | Procs with physical registers | `proc/endproc`, `return`, save-set calculation, frame layout, alignment, single epilogue, push-depth tracking, `preserves all` | ABI harness passes; day04's `solve_line` ported with no hand-written push/pop | done |
+| M3 | Variables + allocation | `var`, views, types, liveness, interference, hints, colouring, header comments, `explain` | days 01–04 fully ported to variables; allocation checker is clean; outputs match | done |
+| M4 | Diagnostics + lint + stack locals | all of §8, `rasm lint`, `stack` | lint reports the known issues in day01/day02; fuzz testing runs clean | done |
+| M5 | Stretch | spilling, >6 args, interprocedural clobber sets, finer register reservation | see §13 | open |
 
-M0–M2 are useful on their own even if allocation never ships: libc calls
-and prologues are the most repetitive parts of the current code.
+Beyond the plan, v1 also lowers `call f(...)` in plain NASM outside procs
+(argument moves, varargs and PLT only: there is no frame there, so alignment
+stays the programmer's job).
 
 ---
 
@@ -833,9 +865,9 @@ and prologues are the most repetitive parts of the current code.
 
 ---
 
-## 14. Open decisions
+## 14. Decisions
 
-Each comes with a recommendation; change any of them before starting M3.
+All six were taken as recommended:
 
 1. **Local-proc convention.** Recommended: SysV by default, with `@reg` pins
    and `preserves all` as opt-ins. The alternative of defaulting to
@@ -848,10 +880,9 @@ Each comes with a recommendation; change any of them before starting M3.
    This keeps v1 small and the output free of surprises.
 4. **View syntax** is `x.b/.w/.d/.q`. NASM allows dots in identifiers,
    but a collision with a real label inside a proc is unlikely, and it is detected.
-5. **Implementation language:** Python, or Rust if the tool itself is meant
-   to be a learning project.
-6. **Repository location:** `tools/regal/` in this repo for now, split into its
-   own repo once it is useful beyond Advent of Code.
+5. **Implementation language:** Python 3.11+, standard library only.
+6. **Repository location:** `rasm/` in this repo, to be split into its own
+   repo once it is useful beyond Advent of Code.
 
 ---
 
@@ -860,7 +891,7 @@ Each comes with a recommendation; change any of them before starting M3.
 - 32-bit MASM's `PROC … USES` / `INVOKE` and NASMX's proc/invoke macros
   cover parts of jobs 1 and 2 with macros, but none of them allocate registers.
 - HLA (High Level Assembly) goes much further towards a high-level language.
-  `regal` deliberately stays at the instruction level.
+  `rasm` deliberately stays at the instruction level.
 - Register allocation itself is the textbook graph-colouring problem. The
   greedy, hint-biased approach here (§6.4.6) is a simplified Chaitin–Briggs
   allocator without spilling, which is adequate for procs of this size.
