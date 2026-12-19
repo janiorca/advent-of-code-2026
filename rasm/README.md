@@ -55,7 +55,7 @@ From the repository root, `make day05` builds `day05.rasm` if there is no
 
 Build options: `--no-line` (omit `%line`, for reading the output),
 `--annotate` (comment generated lines with their source), `--no-pie`,
-`-W` (warnings are errors).
+`--no-gdb-script` (see Debugging), `-W` (warnings are errors).
 
 Inside `rasm/`:
 
@@ -67,6 +67,45 @@ make fuzz N=2000 # longer random-program run
 make lint        # lint the hand-written ../dayNN.asm
 make grammar     # regenerate the editor syntax grammar
 ```
+
+## Debugging
+
+Binaries built from `.rasm` debug at the `.rasm` source: `%line` directives
+point the line table at it, so breakpoints, stepping and backtraces show
+`.rasm` lines.
+
+rasm also embeds a small gdb script in the binary (a `.debug_gdb_scripts`
+section) that knows which register holds which variable at every line.
+gdb only runs embedded scripts from trusted places, so add this once to
+`~/.gdbinit` (CLion's debugger reads it too):
+
+```
+add-auto-load-safe-path /path/to/advent-of-code-2026
+```
+
+Then, whenever the program is stopped in a `.rasm` file:
+
+- **`$v_<name>`** holds each variable that is live at that line, with its
+  declared type (`$v_total`, `$v_fp`, …). Variables that are not live are
+  `void`. In CLion, add them in the **Watches** pane (`$v_total`); they
+  update at every stop.
+- **`rasm-vars`** (in gdb, or CLion's GDB console tab) lists them:
+
+  ```
+  (gdb) rasm-vars
+    pos          rbx     ptr   0x555555558015
+    total        r12     i64   6
+    counts_p     r13     ptr   0x555555558414 <counts>
+    nxt          r14     u8    121 'y'
+    dist         rax     i64   2
+  ```
+- **`bt full`**, and MI clients that enable frame filters, show them as
+  locals of the current frame.
+
+Only live variables are listed: once a value is no longer needed, its
+register may hold something else. Only the innermost frame is supported,
+because rasm emits no unwind information. Stack locals show their address.
+Build with `--no-gdb-script` to leave the section out.
 
 ## Editor support
 

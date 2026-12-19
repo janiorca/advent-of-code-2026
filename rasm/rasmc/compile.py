@@ -17,6 +17,7 @@ class Options:
     pie: bool = True
     line_directives: bool = True
     annotate: bool = False
+    gdb_script: bool = True     # embed the variable/register map for gdb
 
 
 # ------------------------------------------------------------------- calls
@@ -276,6 +277,9 @@ class ProcResult:
     across: set
     params: list
     vars: list
+    debug: dict = field(default_factory=dict)   # source line -> [(var, reg, type)] live there
+    depths: dict = field(default_factory=dict)  # source line -> bytes pushed in the body
+    types: dict = field(default_factory=dict)   # var -> type
 
 
 class ProcCompiler:
@@ -825,9 +829,27 @@ class ProcCompiler:
                     out.append((" " * ln.code_col + ln.comment, ins.src))
 
         names_all = [v for v in names if v in self.color]
+        debug, depths = self.debug_table(names_all)
         return ProcResult(sig.name, out, dict(self.color), self.saves, self.frame_size,
                           self.layout, self.reserved, self.across,
-                          [x.name for x in sig.params], names_all)
+                          [x.name for x in sig.params], names_all, debug, depths,
+                          {v: p.vars[v].type for v in names_all})
+
+    def debug_table(self, order):
+        """Which variable is in which register at the start of each source line:
+        the variables live there (values that are still needed). On the header
+        line (the prologue) parameters are still in their arrival registers."""
+        rank = {v: k for k, v in enumerate(order)}
+        arrival = dict(zip([x.name for x in self.sig.params], self.sig.arg_regs()))
+        debug = {self.p.line.num: [(v, arrival[v], self.var_type(v)) for v in self.params_live]}
+        depths = {}
+        for i, ins in enumerate(self.ins[1:], 1):
+            if ins.op == "comment" or ins.src in debug:
+                continue
+            live = sorted((v for v in self.live_in[i] if v in self.color), key=rank.get)
+            debug[ins.src] = [(v, self.color[v], self.var_type(v)) for v in live]
+            depths[ins.src] = self.depth[i]
+        return debug, depths
 
     def put_group(self, out, lines, ins, put):
         ln = ins.line

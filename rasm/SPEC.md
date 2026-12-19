@@ -470,6 +470,16 @@ Spilling comes in M5.
   `%line (L-M)+M` to give the next line the number `L`.
 - `--annotate` adds the original source line as a comment after each
   generated line.
+- **Variables in the debugger** (implemented after v1): NASM cannot emit
+  DWARF variable records, so rasm embeds a Python script in the binary's
+  `.debug_gdb_scripts` section instead. It carries, for every source line,
+  the variables live there and their registers (from the allocator's live
+  sets; parameters in their arrival registers on the header line), plus
+  stack local offsets and the push depth. On each stop it sets `$v_<name>`
+  convenience variables (void when not live), provides `rasm-vars`, and adds
+  the variables as frame locals through a frame filter. Only the innermost
+  frame is supported (no unwind information). gdb runs the script only from
+  an `add-auto-load-safe-path` location; `--no-gdb-script` omits it.
 - The `.note.GNU-stack` section is emitted if the source doesn't already have it.
 
 ---
@@ -860,8 +870,8 @@ stays the programmer's job).
   (`rax` = number, `rdi rsi rdx r10 r8 r9`, clobbers `rcx r11`).
 - **Win64 backend:** a different ABI table (`rcx rdx r8 r9`, shadow space,
   different callee-saved set).
-- **gdb helper:** emit a `dayNN.gdb` that defines `vars`, a command that prints
-  each variable of the current proc from its register (`fp=$rbx max=$r12 …`).
+- **Unwind information (CFI):** would make variables, and callee-saved
+  registers in general, reliable in outer frames of a backtrace.
 
 ---
 

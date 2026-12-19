@@ -26,6 +26,9 @@ def compile_module(text: str, file: str, opts: Options, rep: Reporter):
             res = ProcCompiler(item.proc, mod, rep, opts).compile()
             results.append(res)
             out += res.lines
+    if opts.gdb_script and any(r.debug for r in results):
+        from .gdbscript import section_lines
+        out += [(text, None) for text in section_lines(results, file)]
     if not mod.has_gnu_stack:
         out.append(("", None))
         out.append((GNU_STACK, None))
