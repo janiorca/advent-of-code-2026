@@ -1,0 +1,26 @@
+{
+  "name": "rasm-syntax",
+  "displayName": "rasm",
+  "description": "Syntax highlighting for rasm (register-allocating NASM front end) .rasm files",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rasm",
+        "aliases": ["rasm", "RASM"],
+        "extensions": [".rasm"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rasm",
+        "scopeName": "source.rasm",
+        "path": "./syntaxes/rasm.tmLanguage.json"
+      }
+    ]
+  }
+}
