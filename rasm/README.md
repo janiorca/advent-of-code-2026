@@ -65,7 +65,14 @@ make run D=02    # build and run on ../inputs/day02_sample.txt
 make test        # pytest suite (needs nasm and gcc for the execution tests)
 make fuzz N=2000 # longer random-program run
 make lint        # lint the hand-written ../dayNN.asm
+make grammar     # regenerate the editor syntax grammar
 ```
+
+## Editor support
+
+`editors/rasm-syntax` is a syntax highlighting grammar for CLion (TextMate
+Bundles) and VS Code. See [editors/README.md](editors/README.md) for setup.
+`make grammar` regenerates it.
 
 ## Language summary
 
