@@ -178,7 +178,7 @@ export proc run(code: i32)
     call exit(keep)
 endproc
 """
-    asm, rep, results = build_text(src)
+    asm, rep, results = build_text(src, gdb_script=False)
     run = results[0]
     assert run.colors["keep"] in ("rbx", "r12", "r13", "r14", "r15", "rbp")
     assert not rep.warnings()
