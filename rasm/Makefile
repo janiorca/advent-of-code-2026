@@ -18,7 +18,7 @@ build/%.asm: examples/%.rasm $(wildcard rasmc/*.py)
 	$(RASM) build $< -o $@
 
 build/%: build/%.asm
-	nasm $(AFLAGS) $< -o $@.o
+	nasm -f elf64 $< -o $@.o      # rasm emits its own debug info: no -g
 	gcc -g $@.o -o $@
 
 run: build/day$(D)

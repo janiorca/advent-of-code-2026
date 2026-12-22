@@ -26,8 +26,8 @@ def test_debug_table_tracks_liveness():
 
 def test_script_section_is_optional():
     src = "section .text\nproc f(x) -> i64\n    return x\nendproc\n"
-    with_script, _, _ = build_text(src)
-    without, _, _ = build_text(src, gdb_script=False)
+    with_script, _, _ = build_text(src, gdb_script=True)
+    without, _, _ = build_text(src)
     assert ".debug_gdb_scripts" in with_script
     assert ".debug_gdb_scripts" not in without
 
@@ -39,7 +39,7 @@ def test_gdb_shows_variables(tmp_path):
     sample = os.path.join(REPO, "inputs", "day02_sample.txt")
     if not os.path.exists(sample):
         pytest.skip("sample input not present")
-    asm, _, _ = build_text(src, "day02.rasm", line=True)
+    asm, _, _ = build_text(src, "day02.rasm", line=True, dwarf=True, gdb_script=True)
     with open(tmp_path / "day02.asm", "w") as f:
         f.write(asm)
     exe = assemble_and_link(str(tmp_path / "day02.asm"), str(tmp_path / "day02"))

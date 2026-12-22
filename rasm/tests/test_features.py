@@ -126,7 +126,7 @@ int main(void) { run(); return 0; }
 """
     out, asm, results = run_program(src, c, tmp_path)
     assert out == "10\n20\n"
-    assert "sub rsp, 8\n    call show" in asm
+    assert re.search(r"sub rsp, 8\n(\.\.@rasm_\d+:\n)?    call show", asm)
 
 
 def test_raw_call_outside_proc_and_early_return(tmp_path):

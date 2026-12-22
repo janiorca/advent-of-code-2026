@@ -29,6 +29,11 @@ def compile_module(text: str, file: str, opts: Options, rep: Reporter):
     if opts.gdb_script and any(r.debug for r in results):
         from .gdbscript import section_lines
         out += [(text, None) for text in section_lines(results, file)]
+    if opts.dwarf and results:
+        from .dwarf import add_debug_info
+        out = add_debug_info(out, results, file)
+    else:
+        out = [(t, s) for t, s in out if isinstance(t, str)]
     if not mod.has_gnu_stack:
         out.append(("", None))
         out.append((GNU_STACK, None))

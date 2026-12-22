@@ -470,16 +470,30 @@ Spilling comes in M5.
   `%line (L-M)+M` to give the next line the number `L`.
 - `--annotate` adds the original source line as a comment after each
   generated line.
-- **Variables in the debugger** (implemented after v1): NASM cannot emit
-  DWARF variable records, so rasm embeds a Python script in the binary's
-  `.debug_gdb_scripts` section instead. It carries, for every source line,
-  the variables live there and their registers (from the allocator's live
-  sets; parameters in their arrival registers on the header line), plus
-  stack local offsets and the push depth. On each stop it sets `$v_<name>`
-  convenience variables (void when not live), provides `rasm-vars`, and adds
-  the variables as frame locals through a frame filter. Only the innermost
-  frame is supported (no unwind information). gdb runs the script only from
-  an `add-auto-load-safe-path` location; `--no-gdb-script` omits it.
+- **Debug information** (implemented after v1). NASM's `-g` only describes
+  lines, so rasm writes the DWARF 4 sections itself, as NASM data with
+  `..@rasm_*` address labels (assemble without `-g`):
+  - `.debug_line`: a row at the first instruction of each source line, and
+    `prologue_end` at the first body line of each proc, so function
+    breakpoints stop after the prologue;
+  - `.debug_info`: one compile unit (language C99, so debuggers evaluate
+    expressions with C syntax) with a subprogram per proc. Parameters and
+    variables have location lists built from the allocator's live sets: a
+    variable is described in its register over the lines where it is live,
+    and is `<optimized out>` elsewhere. Parameters sit in their arrival
+    registers on the header line. Stack locals are arrays at a fixed offset
+    from the CFA (`DW_OP_fbreg`);
+  - `.debug_loc`: the location lists;
+  - `.debug_frame`: CFI from markers the compiler emits at every stack
+    pointer change (prologue pushes and `sub`, body `push`/`pop`, call
+    padding, epilogue), so unwinding and outer frames are exact.
+
+  Verified with `llvm-dwarfdump --verify` and gdb (CLI and MI): locals,
+  arguments, expressions, backtraces through padded calls, and stack locals.
+  `--no-dwarf` falls back to `%line` with NASM's `-g`.
+- **gdb script** (optional, `--gdb-script`): a Python script in
+  `.debug_gdb_scripts` with the same per-line map, providing `$v_<name>`
+  convenience variables and `rasm-vars`. Mainly useful with `--no-dwarf`.
 - The `.note.GNU-stack` section is emitted if the source doesn't already have it.
 
 ---
@@ -747,6 +761,8 @@ rasm/
                     #   validation, frame layout, call/return lowering, emission
     pmove.py        # parallel move resolution (xchg / scratch for cycles)
     emit.py         # whole-module output, %line rendering, explain
+    dwarf.py        # DWARF 4: line table, variables, location lists, CFI
+    gdbscript.py    # optional embedded gdb script ($v_<name>, rasm-vars)
     lint.py         # ABI checks on plain NASM and on proc bodies
     diag.py         # diagnostics
     cli.py
@@ -870,8 +886,6 @@ stays the programmer's job).
   (`rax` = number, `rdi rsi rdx r10 r8 r9`, clobbers `rcx r11`).
 - **Win64 backend:** a different ABI table (`rcx rdx r8 r9`, shadow space,
   different callee-saved set).
-- **Unwind information (CFI):** would make variables, and callee-saved
-  registers in general, reliable in outer frames of a backtrace.
 
 ---
 

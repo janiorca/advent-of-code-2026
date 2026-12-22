@@ -21,6 +21,11 @@ and `return`.
 3. Optional: adjust colours under **Settings → Editor → Color Scheme →
    TextMate**.
 
+Breakpoints: CLion only offers the gutter in file types it treats as
+debuggable source, which excludes TextMate files. If you would rather click
+breakpoints than have rasm highlighting, give `*.rasm` to CLion's assembly
+file type instead. See "Breakpoints in CLion" in `../README.md`.
+
 CLion reads the bundle from that folder. After regenerating the grammar,
 remove and re-add the bundle (or restart CLion) to pick up the change.
 

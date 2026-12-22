@@ -3,6 +3,7 @@ compare with a reference interpreter. Set RASM_FUZZ=N for more cases."""
 
 import os
 import random
+import shutil
 import subprocess
 
 import pytest
@@ -13,6 +14,7 @@ from rasmc.diag import RasmError, Reporter
 from rasmc.lint import lint_file
 
 N = int(os.environ.get("RASM_FUZZ", "80"))
+DWARFDUMP = shutil.which("llvm-dwarfdump")
 HARNESS = os.path.join(ROOT, "tests", "harness")
 
 
@@ -35,7 +37,7 @@ def test_fuzz(tmp_path, harness_objs):
         prog = Program(seed)
         src = prog.render()
         try:
-            asm, rep, _ = build_text(src, f"fuzz{seed}.rasm")
+            asm, rep, _ = build_text(src, f"fuzz{seed}.rasm", dwarf=True)
         except RasmError as e:
             if "runs out of registers" in str(e):
                 skipped += 1
@@ -52,6 +54,9 @@ def test_fuzz(tmp_path, harness_objs):
             f.write(asm)
         subprocess.run(["nasm", "-f", "elf64", asm_path, "-o", obj], check=True)
         subprocess.run(["gcc", obj, *harness_objs, "-o", exe], check=True)
+        if DWARFDUMP and seed % 10 == 0:
+            v = subprocess.run([DWARFDUMP, "--verify", exe], capture_output=True, text=True)
+            assert v.returncode == 0, f"seed {seed}: invalid DWARF\n{v.stdout[-2000:]}"
         for _ in range(2):
             a, b, c = (rng.choice([0, 1, -1, 7, 1000, -12345, 1 << 33]) for _ in range(3))
             r = subprocess.run([exe, str(a), str(b), str(c)], capture_output=True, text=True)

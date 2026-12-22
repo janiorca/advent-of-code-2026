@@ -55,7 +55,7 @@ From the repository root, `make day05` builds `day05.rasm` if there is no
 
 Build options: `--no-line` (omit `%line`, for reading the output),
 `--annotate` (comment generated lines with their source), `--no-pie`,
-`--no-gdb-script` (see Debugging), `-W` (warnings are errors).
+`--no-dwarf` and `--gdb-script` (see Debugging), `-W` (warnings are errors).
 
 Inside `rasm/`:
 
@@ -70,42 +70,46 @@ make grammar     # regenerate the editor syntax grammar
 
 ## Debugging
 
-Binaries built from `.rasm` debug at the `.rasm` source: `%line` directives
-point the line table at it, so breakpoints, stepping and backtraces show
-`.rasm` lines.
+rasm writes its own DWARF debug information (line table, functions,
+variables with register locations, and call frame information), so a
+debugger sees the `.rasm` program directly:
 
-rasm also embeds a small gdb script in the binary (a `.debug_gdb_scripts`
-section) that knows which register holds which variable at every line.
-gdb only runs embedded scripts from trusted places, so add this once to
-`~/.gdbinit` (CLion's debugger reads it too):
+- breakpoints, stepping and backtraces use `.rasm` lines;
+- **variables appear automatically**: CLion's Variables pane, gdb's
+  `info locals` / `info args`, and expressions like `p total + dist` use the
+  rasm variable names. A variable whose value is no longer needed shows as
+  `<optimized out>`, because its register may already hold something else;
+- backtraces are correct through rasm procs, and selecting a caller frame
+  shows that frame's variables;
+- stack locals show their contents (`stack buf: 24` prints as `{10, 20, 30}`).
 
-```
-add-auto-load-safe-path /path/to/advent-of-code-2026
-```
+Because the output carries its own debug info, **assemble it without
+`-g`** (`nasm -f elf64 day05.gen.asm`). The makefiles do this. NASM's `-g`
+would add a second, conflicting line table.
 
-Then, whenever the program is stopped in a `.rasm` file:
+### Breakpoints in CLion
 
-- **`$v_<name>`** holds each variable that is live at that line, with its
-  declared type (`$v_total`, `$v_fp`, …). Variables that are not live are
-  `void`. In CLion, add them in the **Watches** pane (`$v_total`); they
-  update at every stop.
-- **`rasm-vars`** (in gdb, or CLion's GDB console tab) lists them:
+gdb accepts breakpoints in `.rasm` files (`break day05.rasm:42`), but CLion
+only offers the gutter for file types it treats as debuggable source, and a
+TextMate-highlighted `.rasm` file is not one of them. To click breakpoints in
+the gutter, add `*.rasm` to CLion's assembly file type (Settings | Editor |
+File Types, the type that `*.asm` belongs to). The trade-off is that CLion's
+assembly highlighting replaces the rasm grammar in `editors/`. Note the CLion
+issue [CPP-40092](https://youtrack.jetbrains.com/issue/CPP-40092): with the
+CLion Nova engine, breakpoints in assembly files can be set but are ignored.
 
-  ```
-  (gdb) rasm-vars
-    pos          rbx     ptr   0x555555558015
-    total        r12     i64   6
-    counts_p     r13     ptr   0x555555558414 <counts>
-    nxt          r14     u8    121 'y'
-    dist         rax     i64   2
-  ```
-- **`bt full`**, and MI clients that enable frame filters, show them as
-  locals of the current frame.
+Without that association, use a symbolic breakpoint on a proc or label
+(Run | View Breakpoints | + | Symbolic Breakpoint, e.g. `solve_line`), or type
+`break day05.rasm:42` in the GDB console tab of the debug window.
 
-Only live variables are listed: once a value is no longer needed, its
-register may hold something else. Only the innermost frame is supported,
-because rasm emits no unwind information. Stack locals show their address.
-Build with `--no-gdb-script` to leave the section out.
+### Options
+
+- `--no-dwarf`: the older mode. rasm emits `%line` directives and you
+  assemble with `nasm -g -F dwarf`. You get `.rasm` lines but no variables.
+- `--gdb-script`: also embed a gdb script that sets `$v_<name>` convenience
+  variables and adds a `rasm-vars` command. This is mainly useful with
+  `--no-dwarf`. gdb runs embedded scripts only from trusted folders, so add
+  `add-auto-load-safe-path /path/to/project` to `~/.gdbinit`.
 
 ## Editor support
 

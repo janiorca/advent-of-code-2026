@@ -12,12 +12,27 @@ from .lexer import Line, split_operands
 from .pmove import Move, MoveError, schedule
 
 
+@dataclass(frozen=True)
+class Mark:
+    """A zero-size point in the output that the DWARF writer needs an address
+    for: proc boundaries and every change of the CFA (stack pointer) rule."""
+    kind: str            # proc_begin | proc_end | cfa | save | restore
+    proc: str = ""
+    cfa: int = 0         # CFA - rsp after this point
+    reg: str = ""
+
+
+CFA_PAD = "\0cfa+8"      # sentinels in lowered call text: rsp moved by 8
+CFA_UNPAD = "\0cfa-8"
+
+
 @dataclass
 class Options:
     pie: bool = True
     line_directives: bool = True
     annotate: bool = False
-    gdb_script: bool = True     # embed the variable/register map for gdb
+    dwarf: bool = True          # emit rasm's own DWARF (assemble without -g)
+    gdb_script: bool = False    # embed the variable/register map as a gdb script
 
 
 # ------------------------------------------------------------------- calls
@@ -199,10 +214,10 @@ class Lowerer:
         if c.sig.varargs:
             out.append("xor eax, eax")
         if align:
-            out.append("sub rsp, 8")
+            out += ["sub rsp, 8", CFA_PAD]
         out.append(f"call {c.target}" + (" wrt ..plt" if c.plt and self.opts.pie else ""))
         if align:
-            out.append("add rsp, 8")
+            out += ["add rsp, 8", CFA_UNPAD]
         if c.dst is not None:
             out += self.result(c, depth)
         return out
@@ -280,6 +295,10 @@ class ProcResult:
     debug: dict = field(default_factory=dict)   # source line -> [(var, reg, type)] live there
     depths: dict = field(default_factory=dict)  # source line -> bytes pushed in the body
     types: dict = field(default_factory=dict)   # var -> type
+    cfa_base: int = 8                           # CFA - rsp in the body (depth 0)
+    export: bool = False
+    line: int = 0                               # header line
+    stack_sizes: dict = field(default_factory=dict)
 
 
 class ProcCompiler:
@@ -749,10 +768,18 @@ class ProcCompiler:
         if p.line.comment:
             info += "  " + p.line.comment
         out.append((f"{sig.name}:    {info}", hsrc))
+        out.append((Mark("proc_begin", sig.name), hsrc))
+        cfa = 8
         for r in self.saves:
             put(f"push {r}", hsrc)
+            cfa += 8
+            out.append((Mark("save", sig.name, cfa, r), hsrc))
         if self.frame_size:
             put(f"sub rsp, {self.frame_size}", hsrc)
+            cfa += self.frame_size
+            out.append((Mark("cfa", sig.name, cfa), hsrc))
+        base = cfa
+        self.cur_cfa = cfa
         arrival = dict(zip([x.name for x in sig.params], sig.arg_regs()))
         moves = [Move(self.color[v], "reg", arrival[v]) for v in self.params_live]
         live0 = {self.color[v] for v in self.live_out[0]}
@@ -770,6 +797,9 @@ class ProcCompiler:
             ln = ins.line
             depth = self.depth[i]
             comment = ln.comment if ln else ""
+            if ins.op not in ("comment", "end") and base + depth != self.cur_cfa:
+                self.cur_cfa = base + depth
+                out.append((Mark("cfa", sig.name, self.cur_cfa), ins.src))
             if ins.op == "comment":
                 if ins.label == "decl":
                     if ln.comment:
@@ -820,20 +850,30 @@ class ProcCompiler:
                     if exit_used:
                         out.append((f"{EXIT_LABEL}:", ins.src))
                     if exit_used or fall_ret or end_reachable:
+                        if base != self.cur_cfa:
+                            out.append((Mark("cfa", sig.name, base), ins.src))
+                        cfa = base
                         if self.frame_size:
                             put(f"add rsp, {self.frame_size}", ins.src)
+                            cfa -= self.frame_size
+                            out.append((Mark("cfa", sig.name, cfa), ins.src))
                         for r in reversed(self.saves):
                             put(f"pop {r}", ins.src)
+                            cfa -= 8
+                            out.append((Mark("restore", sig.name, cfa, r), ins.src))
                         put("ret", ins.src)
                 if ln.comment:
                     out.append((" " * ln.code_col + ln.comment, ins.src))
 
+        out.append((Mark("proc_end", sig.name), self.ins[-1].src))
+        self.cfa_base = base
         names_all = [v for v in names if v in self.color]
         debug, depths = self.debug_table(names_all)
         return ProcResult(sig.name, out, dict(self.color), self.saves, self.frame_size,
                           self.layout, self.reserved, self.across,
                           [x.name for x in sig.params], names_all, debug, depths,
-                          {v: p.vars[v].type for v in names_all})
+                          {v: p.vars[v].type for v in names_all}, base, p.export, p.line.num,
+                          {n: s.size for n, s in p.stacks.items()})
 
     def debug_table(self, order):
         """Which variable is in which register at the start of each source line:
@@ -853,7 +893,13 @@ class ProcCompiler:
 
     def put_group(self, out, lines, ins, put):
         ln = ins.line
-        for k, text in enumerate(lines):
+        k = -1
+        for text in lines:
+            if text in (CFA_PAD, CFA_UNPAD):
+                self.cur_cfa += 8 if text == CFA_PAD else -8
+                out.append((Mark("cfa", self.sig.name, self.cur_cfa), ins.src))
+                continue
+            k += 1
             comment = ""
             if k == 0:
                 parts = []

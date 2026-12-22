@@ -13,11 +13,12 @@ all: $(DAYS)
 	gcc -g $@.o -o $@
 
 # dayNN.rasm -> dayNN.gen.asm (generated, gitignored) -> dayNN
+# rasm output carries its own debug info, so it is assembled without -g.
 %.gen.asm: %.rasm
 	$(RASM) build $< -o $@
 
 %: %.gen.asm
-	nasm $(AFLAGS) $< -o $@.o
+	nasm -f elf64 $< -o $@.o
 	gcc -g $@.o -o $@
 
 run: day$(D)

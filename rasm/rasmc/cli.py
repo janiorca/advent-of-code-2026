@@ -18,8 +18,10 @@ def main(argv=None) -> int:
     b.add_argument("--no-line", action="store_true", help="omit %%line directives")
     b.add_argument("--annotate", action="store_true", help="comment generated lines with their source")
     b.add_argument("--no-pie", action="store_true", help="no 'wrt ..plt' on extern calls")
-    b.add_argument("--no-gdb-script", action="store_true",
-                   help="don't embed the variable/register map for gdb")
+    b.add_argument("--no-dwarf", action="store_true",
+                   help="no rasm debug info; use %%line and assemble with nasm -g instead")
+    b.add_argument("--gdb-script", action="store_true",
+                   help="also embed a gdb script with $v_<name> variables and rasm-vars")
     b.add_argument("-W", "--werror", action="store_true", help="treat warnings as errors")
 
     e = sub.add_parser("explain", help="show register allocation per proc")
@@ -55,7 +57,8 @@ def main(argv=None) -> int:
     opts = Options(pie=not getattr(args, "no_pie", False),
                    line_directives=not getattr(args, "no_line", False),
                    annotate=getattr(args, "annotate", False),
-                   gdb_script=not getattr(args, "no_gdb_script", False))
+                   dwarf=not getattr(args, "no_dwarf", False),
+                   gdb_script=getattr(args, "gdb_script", False))
     try:
         lines, results = compile_module(text, args.input, opts, rep)
     except RasmError as err:

@@ -25,14 +25,15 @@ def example(day):
 
 
 @needs_toolchain
+@pytest.mark.parametrize("dwarf", [True, False], ids=["rasm-dwarf", "nasm-g"])
 @pytest.mark.parametrize("day", sorted(EXPECTED))
-def test_example_runs(day, tmp_path):
-    asm, rep, _ = build_text(example(day), f"day{day}.rasm", line=True)
+def test_example_runs(day, dwarf, tmp_path):
+    asm, rep, _ = build_text(example(day), f"day{day}.rasm", line=True, dwarf=dwarf)
     assert not rep.warnings(), [d.format() for d in rep.warnings()]
     path = str(tmp_path / f"day{day}.asm")
     with open(path, "w") as f:
         f.write(asm)
-    exe = assemble_and_link(path, str(tmp_path / f"day{day}"))
+    exe = assemble_and_link(path, str(tmp_path / f"day{day}"), nasm_debug=not dwarf)
     sample = os.path.join(REPO, "inputs", f"day{day}_sample.txt")
     if not os.path.exists(sample):
         pytest.skip("sample input not present")
