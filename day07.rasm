@@ -1,0 +1,190 @@
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+extern C strtol(ptr, ptr, i32) -> i64
+
+MAX_LINE_LEN equ 256
+MAX_STR_PTRS equ 16
+MAX_ITEMS    equ 1000
+
+struc FixedLocation
+    .name_ptr  resq  1
+    .x         resq  1
+    .y         resq  1
+endstruc
+
+struc BetweenLocation
+    .name_ptr resq  1
+    .name_A   resq  1
+    .name_B   resq  1
+endstruc
+
+struc OffsetLocation
+    .name_ptr  resq  1
+    .name_off  resq  1
+    .x         resq  1
+    .y         resq  1
+endstruc
+
+
+section .rodata
+mode:   db "r", 0
+fmt:    db "%ld", 10, 0
+gl_delimiters:  db ", ",10, 0
+
+section .bss
+line_buff:         resb   MAX_LINE_LEN     ;data to for all   lines
+strings:           resq   MAX_STR_PTRS
+fixed_locations         resb   FixedLocation_size*MAX_ITEMS
+num_fixed_locations     resq  1
+between_locations       resb   BetweenLocation_size*MAX_ITEMS
+num_between_locations   resq  1
+offset_locations        resb   OffsetLocation*MAX_ITEMS
+num_offset_locations    resq  1
+
+section .text
+
+proc str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
+    var   num_strings
+    var   delim_pos
+    var   delim: u8
+    var   curr_char: u8
+
+;    lea   strs, [ strings ]
+    xor   num_strings, num_strings
+    ; Find start of text (not 0 or one of the delimites)
+.find_start_loop:
+    mov   curr_char, [text]
+    cmp   curr_char, 0
+    je    .done         ; have we reached the end of the surce string
+    xor   delim_pos, delim_pos
+.delim_loop:
+    mov   delim, [ delimiters + delim_pos ]
+    cmp   delim, 0
+    je    .start_found      ; all delims checked, we found the start of the string
+    cmp   delim, curr_char
+    je    .is_delim
+    inc   delim_pos
+    jmp   .delim_loop
+.is_delim:
+    inc   text
+    jmp   .find_start_loop
+.start_found:
+    mov   [dests + num_strings*8 ], text             ; store the start of the string
+    inc   num_strings
+                                            ; find the next zero, or deliiter
+.find_end_loop:
+    inc   text
+    mov   curr_char, [text]
+    cmp   curr_char, 0                      ; did we reach the end of the string
+    je    .done
+    xor   delim_pos, delim_pos
+.not_delim_loop:
+    mov   delim, [ delimiters + delim_pos ]
+    cmp   delim, 0
+    je    .delim_excluded      ; all delims checked, still the string
+    cmp   delim, curr_char
+    je    .end_found            ; delimiter, end of string
+    inc   delim_pos
+    jmp   .not_delim_loop
+.delim_excluded:
+    jmp   .find_end_loop
+.end_found
+    mov   [text], byte 0             ; set string terminator at delimiter
+    inc   text
+    jmp   .find_start_loop
+.done:
+    return num_strings
+endproc
+
+proc assign_to_location_list(in_strings: ptr)
+    var   str_ptr: ptr
+    var   dest_ptr: ptr
+    var   curr_char: u8
+    var   x, y, dest_offset
+    var   tt: ptr
+    var   tt2: ptr
+
+    mov   tt, [ in_strings + 16 ]    ; tok 2
+    mov   curr_char, [ tt ]
+    cmp   curr_char, 'a'
+    jne   .try_between
+                            ; still here, this is a fixed location
+    mov   str_ptr, [ in_strings + 24 ]
+    call  strtol(str_ptr, 0, 10) -> x
+    mov   str_ptr, [ in_strings + 32 ]
+    call  strtol(str_ptr, 0, 10) -> y
+
+    ; wort out dest
+    lea   dest_ptr, [fixed_locations]
+    mov   dest_offset, [num_fixed_locations]
+    imul  dest_offset, FixedLocation_size
+    add   dest_ptr, dest_offset
+
+    mov   str_ptr, [ in_strings + 0 ]
+    mov   [dest_ptr + FixedLocation.name_ptr ],str_ptr
+    mov   [dest_ptr + FixedLocation.x ],x
+    mov   [dest_ptr + FixedLocation.y ],y
+    inc   [num_fixed_locations]
+    jmp   .done
+.try_between
+    cmp   curr_char, 'b'
+    jne   .offset_pos
+
+    mov   tt, [ in_strings + 24 ]    ; tok 3
+    mov   tt2, [ in_strings + 40 ]    ; tok 5
+
+    ; wort out dest
+    lea   dest_ptr, [between_locations]
+    mov   dest_offset, [num_between_locations]
+    imul  dest_offset, BetweenLocation_size
+    add   dest_ptr, dest_offset
+
+    mov   str_ptr, [ in_strings + 0 ]
+    mov   [dest_ptr + BetweenLocation.name_ptr ],str_ptr
+    mov   [dest_ptr + BetweenLocation.name_A ], tt
+    mov   [dest_ptr + BetweenLocation.name_B ],tt2
+    inc   [num_between_locations]
+    jmp   .done
+.offset_pos:
+
+
+BetweenLocation
+                             ; still here, this is a between pos
+between_locations       resb   BetweenLocation_size*MAX_ITEMS
+num_between_locations   resq  1
+
+
+.done:
+
+endproc
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var   fp: ptr, dest: ptr, lines_read, line: ptr, result
+    var   num_fixed_location
+
+    xor   lines_read, lines_read
+    xor   num_fixed_location, num_fixed_location
+    call  fopen([argv+8], mode) -> fp
+    lea   dest, [line]
+.next:
+    call  fgets(line_buff, MAX_LINE_LEN, fp) -> result
+    test  result, result
+    jz    .done
+    inc   lines_read
+    call  str_split(line_buff, strings, gl_delimiters)
+
+    ; determine what kind of location
+    call  assign_to_location_list(strings)
+
+    ; add  dest, LINE_LEN
+    jmp  .next
+.done:
+    call  fclose(fp)
+
+    call  printf(fmt, lines_read)
+
+    return 0
+endproc
