@@ -4,14 +4,17 @@ extern C fgets(ptr, i32, ptr) -> ptr
 extern C printf(ptr, ...) -> i32
 extern C fclose(ptr) -> i32
 extern C strtol(ptr, ptr, i32) -> i64
+
 extern C str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
+extern C str_len( src: ptr ) -> i64
+extern C  move_mem( src: ptr, dest: ptr, len: u64 )
 
 MAX_LINE_LEN equ 256
 MAX_STR_PTRS equ 16
 
 section .rodata
 mode:   db "r", 0
-fmt:    db "%ld", 10, 0
+fmt:    db "%s", 10, 0
 gl_delimiters:  db ", ",10, 0
 
 section .bss
@@ -19,19 +22,20 @@ line_buff:         resb   MAX_LINE_LEN     ;data to for all   lines
 strings:           resq   MAX_STR_PTRS
 
 dest_buff          resq   100000
+answer             resq   256
 
 section .text
 
-export proc expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64 ) -> ptr
+export proc expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64 )
     var   counter
-    var   ch: u8
+    var   curr_char: u8
     var   copy_len
     var   total_len
-    car   target_total
+    var   target_total
     var   text_dst: ptr             ; where we are writing to
     var   reverse_dst: ptr          ;
 
-    mov   target_total, pword_sart
+    mov   target_total, pword_start
     add   target_total, pword_len
     mov   copy_len, 1
     mov   total_len, text_len
@@ -41,19 +45,20 @@ export proc expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64
 .outer_loop:
     xor   counter, counter
     ; Set up the reverse source
-    mov   reverse_dst, text_src
+    mov   reverse_dst, text_dst
     add   reverse_dst, copy_len
     dec   reverse_dst
 .inner_loop:
-    mov   ch, [reverse_dst -  counter]
-    mov   [text_dst + counter], ch
+    mov   curr_char, [text_src+counter]
+    mov   [reverse_dst], curr_char
     inc   counter
+    dec   reverse_dst
     cmp   counter, copy_len
     jne   .inner_loop
     ; copied this section.... update dest and conuters
     add   total_len, copy_len
     inc   text_src
-    add   text_dst, total_len
+    add   text_dst, copy_len
     inc   copy_len
     ; .... have we copied enough
     cmp   total_len, target_total
@@ -63,7 +68,8 @@ endproc
 
 export proc main(argc: i32, argv: ptr) -> i32
     var   fp: ptr,str_ptr: ptr
-    var   seed: ptr
+    var   seed_length
+;    var   seed: ptr
     var   start, length
 
     call  fopen([argv+8], mode) -> fp
@@ -71,7 +77,8 @@ export proc main(argc: i32, argv: ptr) -> i32
     call  fgets(line_buff, MAX_LINE_LEN, fp)
     call  str_split(line_buff, strings, gl_delimiters)
     lea   str_ptr, strings
-    mov   seed, [str_ptr+8]
+    call  str_len( [str_ptr+8] ) -> seed_length
+    call  move_mem( [str_ptr+8], dest_buff, seed_length )
 
     ; Get start
     call  fgets(line_buff, MAX_LINE_LEN, fp)
@@ -87,7 +94,12 @@ export proc main(argc: i32, argv: ptr) -> i32
     mov   str_ptr, [str_ptr+16]
     call  strtol(str_ptr, 0, 10) -> length
 
-    call expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64 ) -> ptr
+    call expand_pw( dest_buff, seed_length, start, length )
+    lea   str_ptr, dest_buff
+    add   str_ptr, start
+    dec   str_ptr
+    call  move_mem( str_ptr, answer, length )
+    call printf(fmt, answer)
 
 
     return 0

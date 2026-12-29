@@ -2,6 +2,32 @@ default rel
 
 section .text
 
+export proc str_len( src: ptr ) -> u64
+    var   pos: i64
+    var   curr_ch: u8
+
+    mov   pos, -1
+.loop:
+    inc   pos
+    mov   curr_ch, [src+pos]
+    cmp   curr_ch, 0
+    jne   .loop
+    return pos
+endproc
+
+export proc move_mem( src: ptr, dest: ptr, len: u64 )
+    var   pos
+    var   curr_ch: u8
+
+    xor   pos, pos
+.loop:
+    mov   curr_ch, [src+pos]
+    mov   [dest+pos], curr_ch
+    inc   pos
+    cmp   pos, len
+    jne   .loop
+endproc
+
 export proc str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
     var   num_strings
     var   delim_pos
@@ -47,7 +73,7 @@ export proc str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
     jmp   .not_delim_loop
 .delim_excluded:
     jmp   .find_end_loop
-.end_found
+.end_found:
     mov   [text], byte 0             ; set string terminator at delimiter
     inc   text
     jmp   .find_start_loop
