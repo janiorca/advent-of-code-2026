@@ -1,0 +1,94 @@
+default rel
+extern C fopen(ptr, ptr) -> ptr
+extern C fgets(ptr, i32, ptr) -> ptr
+extern C printf(ptr, ...) -> i32
+extern C fclose(ptr) -> i32
+extern C strtol(ptr, ptr, i32) -> i64
+extern C str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
+
+MAX_LINE_LEN equ 256
+MAX_STR_PTRS equ 16
+
+section .rodata
+mode:   db "r", 0
+fmt:    db "%ld", 10, 0
+gl_delimiters:  db ", ",10, 0
+
+section .bss
+line_buff:         resb   MAX_LINE_LEN     ;data to for all   lines
+strings:           resq   MAX_STR_PTRS
+
+dest_buff          resq   100000
+
+section .text
+
+export proc expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64 ) -> ptr
+    var   counter
+    var   ch: u8
+    var   copy_len
+    var   total_len
+    car   target_total
+    var   text_dst: ptr             ; where we are writing to
+    var   reverse_dst: ptr          ;
+
+    mov   target_total, pword_sart
+    add   target_total, pword_len
+    mov   copy_len, 1
+    mov   total_len, text_len
+    mov   text_dst, text_src
+    add   text_dst, text_len
+
+.outer_loop:
+    xor   counter, counter
+    ; Set up the reverse source
+    mov   reverse_dst, text_src
+    add   reverse_dst, copy_len
+    dec   reverse_dst
+.inner_loop:
+    mov   ch, [reverse_dst -  counter]
+    mov   [text_dst + counter], ch
+    inc   counter
+    cmp   counter, copy_len
+    jne   .inner_loop
+    ; copied this section.... update dest and conuters
+    add   total_len, copy_len
+    inc   text_src
+    add   text_dst, total_len
+    inc   copy_len
+    ; .... have we copied enough
+    cmp   total_len, target_total
+    jng   .outer_loop
+
+endproc
+
+export proc main(argc: i32, argv: ptr) -> i32
+    var   fp: ptr,str_ptr: ptr
+    var   seed: ptr
+    var   start, length
+
+    call  fopen([argv+8], mode) -> fp
+    ; Get Seed
+    call  fgets(line_buff, MAX_LINE_LEN, fp)
+    call  str_split(line_buff, strings, gl_delimiters)
+    lea   str_ptr, strings
+    mov   seed, [str_ptr+8]
+
+    ; Get start
+    call  fgets(line_buff, MAX_LINE_LEN, fp)
+    call  str_split(line_buff, strings, gl_delimiters)
+    lea   str_ptr, strings
+    mov   str_ptr, [str_ptr+16]
+    call  strtol(str_ptr, 0, 10) -> start
+
+    ; Get length
+    call  fgets(line_buff, MAX_LINE_LEN, fp)
+    call  str_split(line_buff, strings, gl_delimiters)
+    lea   str_ptr, strings
+    mov   str_ptr, [str_ptr+16]
+    call  strtol(str_ptr, 0, 10) -> length
+
+    call expand_pw( text_src: ptr, text_len, pword_start: i64, pword_len: i64 ) -> ptr
+
+
+    return 0
+endproc

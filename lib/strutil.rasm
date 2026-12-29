@@ -1,0 +1,56 @@
+default rel
+
+section .text
+
+export proc str_split( text: ptr, dests: ptr, delimiters: ptr ) -> u32
+    var   num_strings
+    var   delim_pos
+    var   delim: u8
+    var   curr_char: u8
+
+;    lea   strs, [ strings ]
+    xor   num_strings, num_strings
+    ; Find start of text (not 0 or one of the delimites)
+.find_start_loop:
+    mov   curr_char, [text]
+    cmp   curr_char, 0
+    je    .done         ; have we reached the end of the surce string
+    xor   delim_pos, delim_pos
+.delim_loop:
+    mov   delim, [ delimiters + delim_pos ]
+    cmp   delim, 0
+    je    .start_found      ; all delims checked, we found the start of the string
+    cmp   delim, curr_char
+    je    .is_delim
+    inc   delim_pos
+    jmp   .delim_loop
+.is_delim:
+    inc   text
+    jmp   .find_start_loop
+.start_found:
+    mov   [dests + num_strings*8 ], text             ; store the start of the string
+    inc   num_strings
+                                            ; find the next zero, or deliiter
+.find_end_loop:
+    inc   text
+    mov   curr_char, [text]
+    cmp   curr_char, 0                      ; did we reach the end of the string
+    je    .done
+    xor   delim_pos, delim_pos
+.not_delim_loop:
+    mov   delim, [ delimiters + delim_pos ]
+    cmp   delim, 0
+    je    .delim_excluded      ; all delims checked, still the string
+    cmp   delim, curr_char
+    je    .end_found            ; delimiter, end of string
+    inc   delim_pos
+    jmp   .not_delim_loop
+.delim_excluded:
+    jmp   .find_end_loop
+.end_found
+    mov   [text], byte 0             ; set string terminator at delimiter
+    inc   text
+    jmp   .find_start_loop
+.done:
+    return num_strings
+endproc
